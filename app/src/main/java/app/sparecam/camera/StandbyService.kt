@@ -1,0 +1,164 @@
+package app.sparecam.camera
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import androidx.core.content.ContextCompat
+import app.sparecam.Notifications
+import app.sparecam.data.Account
+import app.sparecam.data.Devices
+import app.sparecam.data.Prefs
+import app.sparecam.data.Status
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Keeps the camera phone in standby: camera and mic stay off, and one small
+ * Firebase connection marks the camera as "standby" while it is reachable.
+ * If the connection drops, Firebase marks it "offline" on its own.
+ *
+ * Phase 2 adds: listening for a viewer's wake request and opening the camera.
+ */
+class StandbyService : Service() {
+
+    private var deviceRef: DatabaseReference? = null
+    private var connectedRef: DatabaseReference? = null
+    private var connectedListener: ValueEventListener? = null
+    private var nameListener: ValueEventListener? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = Prefs(this)
+        val uid = Account.uid
+        if (uid == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!enterForeground(prefs.cameraName)) {
+            // Android refused to start the camera service from the background,
+            // for example when the system restarts it. Ask the person to reopen the app.
+            Notifications.restartReminder(this, prefs.cameraName)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        Notifications.clearReminder(this)
+        goOnline(uid, prefs.deviceId)
+        _running.value = true
+        return START_STICKY
+    }
+
+    private fun enterForeground(cameraName: String): Boolean {
+        val notification = Notifications.standby(this, cameraName)
+        return try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(
+                    Notifications.ID_STANDBY,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
+            } else {
+                startForeground(Notifications.ID_STANDBY, notification)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not start standby in the foreground", e)
+            false
+        }
+    }
+
+    private fun goOnline(uid: String, deviceId: String) {
+        if (connectedListener != null) return
+        val db = FirebaseDatabase.getInstance()
+        val me = Devices.ref(uid).child(deviceId)
+        deviceRef = me
+        val connected = db.getReference(".info/connected")
+        connectedRef = connected
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (snapshot.value == true) {
+                    // Firebase runs these on its servers if this phone disappears.
+                    me.child("status").onDisconnect().setValue(Status.OFFLINE)
+                    me.child("lastSeen").onDisconnect().setValue(ServerValue.TIMESTAMP)
+                    me.updateChildren(
+                        mapOf(
+                            "role" to "camera",
+                            "model" to Devices.phoneModel(),
+                            "status" to Status.STANDBY,
+                            "lastSeen" to ServerValue.TIMESTAMP,
+                        )
+                    )
+                    // If a viewer removed this camera from its list, put the name back.
+                    me.child("name").get().addOnSuccessListener { snap ->
+                        if (!snap.exists()) me.child("name").setValue(Prefs(this@StandbyService).cameraName)
+                    }
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.w(TAG, "Connection listener cancelled: ${error.message}")
+            }
+        }
+        connected.addValueEventListener(listener)
+        connectedListener = listener
+
+        // A viewer can rename this camera; keep the local copy and the notification in step.
+        val nameListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val newName = snapshot.value as? String ?: return
+                val prefs = Prefs(this@StandbyService)
+                if (newName != prefs.cameraName) {
+                    prefs.cameraName = newName
+                    getSystemService(android.app.NotificationManager::class.java)
+                        .notify(Notifications.ID_STANDBY, Notifications.standby(this@StandbyService, newName))
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        me.child("name").addValueEventListener(nameListener)
+        this.nameListener = nameListener
+    }
+
+    override fun onDestroy() {
+        connectedListener?.let { connectedRef?.removeEventListener(it) }
+        connectedListener = null
+        nameListener?.let { deviceRef?.child("name")?.removeEventListener(it) }
+        nameListener = null
+        deviceRef?.let { me ->
+            me.child("status").onDisconnect().cancel()
+            me.child("lastSeen").onDisconnect().cancel()
+            me.updateChildren(mapOf("status" to Status.OFFLINE, "lastSeen" to ServerValue.TIMESTAMP))
+        }
+        deviceRef = null
+        _running.value = false
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "StandbyService"
+
+        private val _running = MutableStateFlow(false)
+        val running: StateFlow<Boolean> = _running
+
+        fun start(context: Context) {
+            Prefs(context).standbyWanted = true
+            ContextCompat.startForegroundService(context, Intent(context, StandbyService::class.java))
+        }
+
+        fun stop(context: Context) {
+            Prefs(context).standbyWanted = false
+            context.stopService(Intent(context, StandbyService::class.java))
+        }
+    }
+}

@@ -83,7 +83,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
             ) {
                 Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White)
             }
-            Text("SpareCam", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = SpareColors.Text)
+            Text("ZpareCam", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = SpareColors.Text)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

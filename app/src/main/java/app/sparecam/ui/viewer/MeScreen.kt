@@ -93,7 +93,7 @@ fun MeScreen(onRoleCleared: () -> Unit, onLoggedOut: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("SpareCam ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = SpareColors.TextMuted)
+                Text("ZpareCam ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = SpareColors.TextMuted)
                 TextButton(onClick = { scope.launch { Session.logOut(context); onLoggedOut() } }) {
                     Text("Log out", color = SpareColors.Red, fontWeight = FontWeight.SemiBold)
                 }

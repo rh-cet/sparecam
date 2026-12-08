@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -67,6 +68,7 @@ fun CameraHomeScreen(
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
     val running by StandbyService.running.collectAsState()
+    val live by StandbyService.live.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -110,7 +112,11 @@ fun CameraHomeScreen(
         ) {
             Text("This phone is a camera", fontSize = 13.sp, color = SpareColors.TextMuted)
 
-            val tint = if (running) SpareColors.Blue else SpareColors.TextMuted
+            val tint = when {
+                live -> SpareColors.GreenText
+                running -> SpareColors.Blue
+                else -> SpareColors.TextMuted
+            }
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = if (running) Color(0xFFEAF4FB) else SpareColors.Surface,
@@ -127,21 +133,32 @@ fun CameraHomeScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (running) Icons.Filled.Bedtime else Icons.Filled.PowerSettingsNew,
+                            when {
+                                live -> Icons.Filled.Videocam
+                                running -> Icons.Filled.Bedtime
+                                else -> Icons.Filled.PowerSettingsNew
+                            },
                             contentDescription = null,
                             tint = tint,
                             modifier = Modifier.size(44.dp),
                         )
                     }
                     Text(
-                        if (running) "Standby" else "Off",
+                        when {
+                            live -> "Live"
+                            running -> "Standby"
+                            else -> "Off"
+                        },
                         fontSize = 28.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = tint,
                     )
                     Text(
-                        if (running) "Camera and mic are off. Waiting for a viewer to open this camera."
-                        else "Viewers can't reach this camera until you start standby.",
+                        when {
+                            live -> "A viewer is watching and listening. Standby returns when they close the live view."
+                            running -> "Camera and mic are off. Waiting for a viewer to open this camera."
+                            else -> "Viewers can't reach this camera until you start standby."
+                        },
                         fontSize = 15.sp,
                         color = SpareColors.TextMuted,
                         textAlign = TextAlign.Center,

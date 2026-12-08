@@ -20,13 +20,12 @@ data class LensReport(
 }
 
 /**
- * Lists the lenses this phone lets apps use. Ultra-wide lenses are found in
- * one of two ways: a separate back camera with a very wide view, or a main
- * camera that can zoom out below 1x.
+ * Lists the lenses this phone lets apps use. The live view can switch to an
+ * ultra-wide lens only when the phone shares it as its own camera.
  */
 object LensCheck {
     /** A horizontal view wider than this is treated as an ultra-wide lens. */
-    private const val WIDE_DEGREES = 95.0
+    const val WIDE_DEGREES = 95.0
 
     fun run(context: Context): LensReport {
         val manager = context.getSystemService(CameraManager::class.java)
@@ -51,17 +50,17 @@ object LensCheck {
             }
         }
 
-        val wide = wideById || wideByZoom
         val detail = when {
             wideById -> "Available as its own camera"
-            wideByZoom -> "Available by zooming the main camera below 1x"
+            wideByZoom -> "This phone only offers it by zooming below 1x, which live view can't use yet"
             else -> "This phone doesn't share an ultra-wide lens with apps"
         }
         val mic = context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
-        return LensReport(front, back, wide, detail, mic)
+        return LensReport(front, back, wideById, detail, mic)
     }
 
-    private fun horizontalView(c: CameraCharacteristics): Double {
+    /** The lens's horizontal field of view in degrees, or 0 if unknown. */
+    fun horizontalView(c: CameraCharacteristics): Double {
         val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: return 0.0
         val size = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return 0.0
         if (focal <= 0f) return 0.0

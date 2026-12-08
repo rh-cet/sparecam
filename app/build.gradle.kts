@@ -15,7 +15,12 @@ android {
         targetSdk = 34
         // Each GitHub build gets a higher number, so a new APK installs over the old one.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        versionName = "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+
+        // Optional relay for networks that block direct connections (README, "Relay").
+        buildConfigField("String", "TURN_URLS", "\"${System.getenv("TURN_URLS") ?: ""}\"")
+        buildConfigField("String", "TURN_USERNAME", "\"${System.getenv("TURN_USERNAME") ?: ""}\"")
+        buildConfigField("String", "TURN_CREDENTIAL", "\"${System.getenv("TURN_CREDENTIAL") ?: ""}\"")
     }
 
     signingConfigs {
@@ -65,6 +70,10 @@ dependencies {
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-database")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // WebRTC: live video and audio between the phones (and the Mac).
+    implementation("io.getstream:stream-webrtc-android:1.1.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

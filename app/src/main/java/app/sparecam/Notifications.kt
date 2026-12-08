@@ -26,12 +26,23 @@ object Notifications {
     fun standby(context: Context, cameraName: String): Notification =
         NotificationCompat.Builder(context, CHANNEL_STANDBY)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("SpareCam · Standby")
+            .setContentTitle("ZpareCam · Standby")
             .setContentText("${cameraName.ifBlank { "This camera" }} is waiting for a viewer")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openAppIntent(context))
+            .build()
+
+    fun live(context: Context, cameraName: String): Notification =
+        NotificationCompat.Builder(context, CHANNEL_STANDBY)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("ZpareCam · Live")
+            .setContentText("${cameraName.ifBlank { "This camera" }} is being watched, with sound")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openAppIntent(context))
             .build()
 
@@ -43,7 +54,7 @@ object Notifications {
         val n = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${cameraName.ifBlank { "This camera" }} is off")
-            .setContentText("Tap to open SpareCam and start standby again.")
+            .setContentText("Tap to open ZpareCam and start standby again.")
             .setAutoCancel(true)
             .setContentIntent(openAppIntent(context))
             .build()

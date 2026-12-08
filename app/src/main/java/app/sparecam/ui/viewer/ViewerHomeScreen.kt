@@ -83,8 +83,8 @@ fun ViewerHomeScreen(onOpenLive: (String) -> Unit, onOpenRecordings: () -> Unit)
                 }
                 item {
                     Text(
-                        if (list.isEmpty()) "No cameras yet. Install SpareCam on another phone, log in and choose Camera."
-                        else "To add a camera, install SpareCam on another phone, log in and choose Camera.",
+                        if (list.isEmpty()) "No cameras yet. Install ZpareCam on another phone, log in and choose Camera."
+                        else "To add a camera, install ZpareCam on another phone, log in and choose Camera.",
                         fontSize = 13.sp,
                         color = SpareColors.TextMuted,
                         textAlign = TextAlign.Center,

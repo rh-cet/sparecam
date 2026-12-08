@@ -1,11 +1,13 @@
 package app.sparecam.camera
 
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import app.sparecam.Notifications
@@ -13,6 +15,7 @@ import app.sparecam.data.Account
 import app.sparecam.data.Devices
 import app.sparecam.data.Prefs
 import app.sparecam.data.Status
+import app.sparecam.live.Signaling
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
@@ -27,14 +30,20 @@ import kotlinx.coroutines.flow.StateFlow
  * Firebase connection marks the camera as "standby" while it is reachable.
  * If the connection drops, Firebase marks it "offline" on its own.
  *
- * Phase 2 adds: listening for a viewer's wake request and opening the camera.
+ * When a viewer opens this camera (a new sessionId under calls/<cameraId>),
+ * it starts a [CameraStreamer]; when the viewer leaves, it goes back to standby.
  */
 class StandbyService : Service() {
 
     private var deviceRef: DatabaseReference? = null
+    private var callRef: DatabaseReference? = null
     private var connectedRef: DatabaseReference? = null
     private var connectedListener: ValueEventListener? = null
     private var nameListener: ValueEventListener? = null
+    private var sessionListener: ValueEventListener? = null
+    private var lensListener: ValueEventListener? = null
+    private var streamer: CameraStreamer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -94,7 +103,7 @@ class StandbyService : Service() {
                         mapOf(
                             "role" to "camera",
                             "model" to Devices.phoneModel(),
-                            "status" to Status.STANDBY,
+                            "status" to if (streamer != null) Status.LIVE else Status.STANDBY,
                             "lastSeen" to ServerValue.TIMESTAMP,
                         )
                     )
@@ -113,35 +122,129 @@ class StandbyService : Service() {
         connectedListener = listener
 
         // A viewer can rename this camera; keep the local copy and the notification in step.
-        val nameListener = object : ValueEventListener {
+        val names = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val newName = snapshot.value as? String ?: return
                 val prefs = Prefs(this@StandbyService)
                 if (newName != prefs.cameraName) {
                     prefs.cameraName = newName
-                    getSystemService(android.app.NotificationManager::class.java)
-                        .notify(Notifications.ID_STANDBY, Notifications.standby(this@StandbyService, newName))
+                    refreshNotification()
                 }
             }
 
             override fun onCancelled(error: DatabaseError) {}
         }
-        me.child("name").addValueEventListener(nameListener)
-        this.nameListener = nameListener
+        me.child("name").addValueEventListener(names)
+        nameListener = names
+
+        listenForViewers(uid, deviceId)
+    }
+
+    private fun listenForViewers(uid: String, deviceId: String) {
+        val call = Signaling.call(uid, deviceId)
+        callRef = call
+
+        val sessions = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val sessionId = snapshot.value as? String
+                val current = streamer
+                if (sessionId == null) {
+                    current?.stop()
+                    return
+                }
+                if (current?.sessionId == sessionId) return
+                current?.stop()
+                call.get().addOnSuccessListener { node ->
+                    if (node.child("sessionId").value != sessionId) return@addOnSuccessListener
+                    val offer = Signaling.sdpFrom(node.child("offer")) ?: return@addOnSuccessListener
+                    val lens = node.child("lens").value as? String ?: Signaling.Lens.BACK
+                    startStreaming(uid, deviceId, sessionId, offer, lens)
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        call.child("sessionId").addValueEventListener(sessions)
+        sessionListener = sessions
+
+        val lenses = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val lens = snapshot.value as? String ?: return
+                streamer?.switchLens(lens)
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        call.child("lens").addValueEventListener(lenses)
+        lensListener = lenses
+    }
+
+    private fun startStreaming(
+        uid: String,
+        deviceId: String,
+        sessionId: String,
+        offer: org.webrtc.SessionDescription,
+        lens: String,
+    ) {
+        val s = CameraStreamer(this, uid, deviceId, sessionId) { ended ->
+            if (streamer === ended) {
+                streamer = null
+                onStreamingChanged(false)
+            }
+        }
+        streamer = s
+        onStreamingChanged(true)
+        s.start(offer, lens)
+    }
+
+    private fun onStreamingChanged(live: Boolean) {
+        deviceRef?.updateChildren(
+            mapOf(
+                "status" to if (live) Status.LIVE else Status.STANDBY,
+                "lastSeen" to ServerValue.TIMESTAMP,
+            )
+        )
+        if (live) {
+            if (wakeLock == null) {
+                wakeLock = getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZpareCam:live")
+                    .apply { acquire(4 * 60 * 60 * 1000L) }
+            }
+        } else {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+        }
+        _live.value = live
+        refreshNotification()
+    }
+
+    private fun refreshNotification() {
+        val name = Prefs(this).cameraName
+        val n = if (streamer != null) Notifications.live(this, name) else Notifications.standby(this, name)
+        getSystemService(NotificationManager::class.java).notify(Notifications.ID_STANDBY, n)
     }
 
     override fun onDestroy() {
+        streamer?.stop()
+        streamer = null
         connectedListener?.let { connectedRef?.removeEventListener(it) }
         connectedListener = null
         nameListener?.let { deviceRef?.child("name")?.removeEventListener(it) }
         nameListener = null
+        sessionListener?.let { callRef?.child("sessionId")?.removeEventListener(it) }
+        sessionListener = null
+        lensListener?.let { callRef?.child("lens")?.removeEventListener(it) }
+        lensListener = null
         deviceRef?.let { me ->
             me.child("status").onDisconnect().cancel()
             me.child("lastSeen").onDisconnect().cancel()
             me.updateChildren(mapOf("status" to Status.OFFLINE, "lastSeen" to ServerValue.TIMESTAMP))
         }
         deviceRef = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         _running.value = false
+        _live.value = false
         super.onDestroy()
     }
 
@@ -150,6 +253,10 @@ class StandbyService : Service() {
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running
+
+        private val _live = MutableStateFlow(false)
+        /** True while a viewer is watching this camera. */
+        val live: StateFlow<Boolean> = _live
 
         fun start(context: Context) {
             Prefs(context).standbyWanted = true

@@ -1,8 +1,14 @@
-# SpareCam
+# ZpareCam
 
 Turns a spare Android phone into a security camera that sleeps in standby and wakes when you open it from a viewer.
 
-This is **Phase 1**: login, choosing Camera or Viewer, the camera's setup checklist and standby, Camera check, and the viewer's home screen listing your cameras with their status. Live video comes in Phase 2.
+What works now:
+
+- Login, choosing Camera or Viewer, the camera's setup checklist, standby and Camera check.
+- The viewer's home screen listing your cameras with their status.
+- **Live view with sound** on the Android viewer and on the Mac (web viewer): the camera wakes when you open it, you can switch Front, Back and Wide, mute and go full screen, and it goes back to standby when you leave.
+
+Recording to Google Drive comes next.
 
 ## One-time setup (about 20 minutes)
 
@@ -61,15 +67,37 @@ To reset a forgotten password later, come back to this Users list, click the thr
 
 ### 8. Install on the phones
 
-1. On each phone, open the repository's **Releases** page (logged in to GitHub) and tap the newest `SpareCam-<number>.apk`.
+1. On each phone, open the repository's **Releases** page (logged in to GitHub) and tap the newest `ZpareCam-<number>.apk`.
 2. Android asks to allow installs from your browser: allow it, then tap **Install**. Play Protect may warn that the app is unknown; choose **Install anyway**.
 
-## Testing Phase 1
+## Mac viewer (one-time, about 10 minutes)
+
+The Mac viewer is a web page that GitHub publishes to Firebase Hosting for free.
+
+1. In the Firebase console: **Project settings › General › Your apps › Add app › Web** (the `</>` icon). Nickname `sparecam-web`. Leave "Firebase Hosting" unticked. Click **Register app**, then **Continue to console**. You don't need to copy anything.
+2. In the left menu: **Build › Hosting › Get started**, and click through the steps without running anything.
+3. **Project settings › Service accounts › Generate new private key › Generate key**. A `.json` file downloads. Keep it private: it can change your Firebase project.
+4. In GitHub: **Settings › Secrets and variables › Actions › New repository secret**. Name `FIREBASE_SERVICE_ACCOUNT`, value: the whole contents of that file.
+5. Run **Actions › Build APK** again. The **mac-viewer** job publishes the page.
+6. Open `https://<your-project-id>.web.app` in Chrome or Safari on the Mac. Your project id is in Firebase **Project settings**. Log in with the same username and password.
+
+## Relay (only if live view fails on mobile data)
+
+Most home Wi-Fi connects directly. Some mobile networks block direct connections; then live view shows "Couldn't connect". A relay fixes this.
+
+1. Create a free account at [metered.ca](https://www.metered.ca/stun-turn) (TURN server, free plan) and create a TURN credential.
+2. It shows TURN server addresses, a username and a password. Add three GitHub secrets:
+   - `TURN_URLS`: the addresses, separated by commas, for example `turn:global.relay.metered.ca:80,turns:global.relay.metered.ca:443?transport=tcp`
+   - `TURN_USERNAME`
+   - `TURN_CREDENTIAL`
+3. Run **Actions › Build APK** again and install the new APK on both phones. The Mac page updates by itself.
+
+## Testing
 
 On the camera phone:
 
 - [ ] Log in, choose **Camera**, name it, finish the four checklist items, tap **Start standby**.
-- [ ] A "SpareCam · Standby" notification appears and stays.
+- [ ] A "ZpareCam · Standby" notification appears and stays.
 - [ ] Swipe the app away from recent apps. The notification stays.
 - [ ] Open **⋮ › Camera check** and note which lenses are Available.
 
@@ -80,6 +108,13 @@ On your main phone:
 - [ ] Turn airplane mode off. It goes back to **Standby**.
 - [ ] Restart the camera phone. A notification asks you to start standby again; tapping it and opening the app restarts it.
 
+Live view:
+
+- [ ] On your main phone, tap the camera icon next to the camera. Within a few seconds you see and hear it, and the camera phone's notification changes to "ZpareCam · Live".
+- [ ] Switch Front, Back and (if shown) Wide.
+- [ ] Press Back. The camera phone goes back to "Standby".
+- [ ] Repeat on the Mac page, then with your main phone on mobile data.
+
 Leave the camera in standby overnight and check it still shows **Standby** in the morning. If it doesn't, the phone's brand is stopping background apps: open the setup checklist from the camera's ⋮ menu and follow **Extra steps for <brand> phones**.
 
 ## Project layout
@@ -87,7 +122,9 @@ Leave the camera in standby overnight and check it still shows **Standby** in th
 | Path | What it is |
 | --- | --- |
 | `app/src/main/java/app/sparecam/data` | Login, this phone's settings, the device list in Firebase |
-| `app/src/main/java/app/sparecam/camera` | Standby service, restart reminder, lens check |
+| `app/src/main/java/app/sparecam/camera` | Standby service, streaming, restart reminder, lens check |
+| `app/src/main/java/app/sparecam/live` | WebRTC setup and the viewer's side of a live view |
+| `web/` | The Mac viewer (published to Firebase Hosting) |
 | `app/src/main/java/app/sparecam/ui` | Screens: login, role, camera screens, viewer screens |
-| `.github/workflows/build-apk.yml` | Builds the APK on GitHub and publishes it as a release |
+| `.github/workflows/build-apk.yml` | Builds the APK, publishes it as a release, and publishes the Mac viewer |
 | `database.rules.json` | Firebase database rules (paste into the console) |

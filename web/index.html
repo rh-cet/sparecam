@@ -16,6 +16,10 @@
       </span>
       ZpareCam
     </div>
+    <nav class="tabs" id="tabs" aria-label="Sections" hidden>
+      <button type="button" id="tab-cameras" aria-current="page">Cameras</button>
+      <button type="button" id="tab-recordings">Recordings</button>
+    </nav>
     <div class="account" id="account" hidden>
       <span id="who"></span>
       <button type="button" class="link-button" id="logout">Log out</button>
@@ -54,6 +58,7 @@
         <div class="live-head">
           <h1 id="live-name"></h1>
           <span id="live-badge" class="badge" hidden><span class="dot"></span>Live</span>
+          <span id="rec-badge" class="badge rec" hidden><span class="dot"></span><span id="rec-time">REC 00:00</span></span>
           <span id="live-model" class="muted small"></span>
         </div>
 
@@ -77,15 +82,38 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
             Full screen
           </button>
-          <button type="button" class="icon-button record" disabled title="Recording comes in the next update">
-            <span class="rec-dot" aria-hidden="true"></span>Record · next update
+          <button type="button" class="icon-button record" id="record" disabled>
+            <span class="rec-dot" aria-hidden="true"></span><span id="record-label">Record</span>
           </button>
         </div>
-        <p class="muted small">Closing this page or choosing another camera puts this one back in standby.</p>
+        <p id="record-error" class="error" hidden></p>
+        <p class="muted small">Recordings are made on the camera phone at full quality and saved to Google Drive › ZpareCam (30 minutes at most). Closing this page or choosing another camera stops any recording and puts the camera back in standby.</p>
       </div>
     </section>
   </main>
 
+  <!-- Recordings -->
+  <main id="recordings-view" class="recordings" hidden>
+    <div class="recordings-head">
+      <div>
+        <h1>Recordings</h1>
+        <p class="muted small">Saved in Google Drive › ZpareCam, with a folder for each camera.</p>
+      </div>
+      <div class="drive-box">
+        <span id="drive-status" class="muted small">Google Drive: not connected</span>
+        <button type="button" class="icon-button" id="drive-connect">Connect Google Drive</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Camera</th><th scope="col">Started</th><th scope="col">Length</th><th scope="col">Size</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+        <tbody id="recordings-body"></tbody>
+      </table>
+      <p id="no-recordings" class="muted small empty-note" hidden>No recordings yet. Open a camera and press Record.</p>
+    </div>
+  </main>
+
+  <script src="https://accounts.google.com/gsi/client" async></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>

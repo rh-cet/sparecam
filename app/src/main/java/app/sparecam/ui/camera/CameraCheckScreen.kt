@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,7 +55,7 @@ fun CameraCheckScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.White)) {
         BlueTopBar("Camera check", onBack = onBack)
         Column(
-            Modifier.weight(1f).padding(20.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
@@ -75,6 +77,18 @@ fun CameraCheckScreen(onBack: () -> Unit) {
                     HorizontalDivider(color = SpareColors.Line)
                     LensRow("Microphone", "For live audio and recordings", report.microphone)
                 }
+            }
+            if (report.cameras.isNotEmpty()) {
+                Text("Every camera found", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = SpareColors.TextMuted)
+                Text(
+                    report.cameras.joinToString("\n") { cam ->
+                        "Camera ${cam.id} · ${if (cam.front) "front" else "back"} · ${cam.viewDegrees}°" +
+                            if (cam.hidden) " · hidden" else ""
+                    },
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = SpareColors.Text,
+                )
             }
         }
         Column(Modifier.navigationBarsPadding().padding(20.dp)) {

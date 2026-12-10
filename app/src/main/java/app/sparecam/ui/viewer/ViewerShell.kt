@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,15 +39,22 @@ fun ViewerShell(
     onLoggedOut: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(Tab.DEVICES.ordinal) }
+    var recordingsFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         Box(Modifier.weight(1f)) {
             when (Tab.entries[tab]) {
                 Tab.DEVICES -> ViewerHomeScreen(
                     onOpenLive = onOpenLive,
-                    onOpenRecordings = { tab = Tab.RECORDINGS.ordinal },
+                    onOpenRecordings = { cameraId ->
+                        recordingsFilter = cameraId
+                        tab = Tab.RECORDINGS.ordinal
+                    },
                 )
-                Tab.RECORDINGS -> RecordingsScreen()
+                Tab.RECORDINGS -> RecordingsScreen(
+                    cameraFilter = recordingsFilter,
+                    onFilterChange = { recordingsFilter = it },
+                )
                 Tab.ME -> MeScreen(onRoleCleared = onRoleCleared, onLoggedOut = onLoggedOut)
             }
         }
@@ -55,7 +63,10 @@ fun ViewerShell(
             Tab.entries.forEach { t ->
                 NavigationBarItem(
                     selected = tab == t.ordinal,
-                    onClick = { tab = t.ordinal },
+                    onClick = {
+                        if (t == Tab.RECORDINGS) recordingsFilter = null
+                        tab = t.ordinal
+                    },
                     icon = { Icon(t.icon, contentDescription = null) },
                     label = { Text(t.label) },
                     colors = NavigationBarItemDefaults.colors(

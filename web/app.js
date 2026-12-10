@@ -11,6 +11,12 @@ let devicesRef = null;
 let cameras = {};
 let selectedId = null;
 let call = null;
+let recordingsRef = null;
+let driveRef = null;
+let recordingSince = null;
+let recTimer = null;
+let tokenClient = null;
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 // ---------- Start-up ----------
 
@@ -32,10 +38,14 @@ async function boot() {
 function showLogin() {
   stopCall();
   if (devicesRef) devicesRef.off();
-  devicesRef = null;
+  if (recordingsRef) recordingsRef.off();
+  if (driveRef) driveRef.off();
+  devicesRef = recordingsRef = driveRef = null;
   uid = null;
   $('account').hidden = true;
+  $('tabs').hidden = true;
   $('app-view').hidden = true;
+  $('recordings-view').hidden = true;
   $('login-view').hidden = false;
   $('username').focus();
 }
@@ -77,8 +87,23 @@ function showApp(user) {
   uid = user.uid;
   $('who').textContent = user.email.split('@')[0];
   $('account').hidden = false;
+  $('tabs').hidden = false;
   $('login-view').hidden = true;
-  $('app-view').hidden = false;
+  showSection('cameras');
+
+  recordingsRef = db.ref(`users/${uid}/recordings`);
+  recordingsRef.on('value', (snap) => {
+    const items = [];
+    snap.forEach((child) => { items.push({ id: child.key, ...(child.val() || {}) }); });
+    renderRecordings(items.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)));
+  });
+  driveRef = db.ref(`users/${uid}/drive/connected`);
+  driveRef.on('value', (snap) => {
+    const connected = snap.val() === true;
+    $('drive-status').textContent = connected ? 'Google Drive: connected' : 'Google Drive: not connected';
+    $('drive-connect').textContent = connected ? 'Disconnect' : 'Connect Google Drive';
+    $('drive-connect').dataset.connected = String(connected);
+  });
 
   devicesRef = db.ref(`users/${uid}/devices`);
   devicesRef.on('value', (snap) => {
@@ -180,7 +205,8 @@ function startCall(cameraId, lens) {
   video.srcObject = null;
   video.muted = false;
   setMuteUi(false);
-  call = new ViewerCall(cameraId, lens, showState, (stream) => {
+  setRecordingUi(null);
+  call = new ViewerCall(cameraId, lens, showState, setRecordingUi, (stream) => {
     video.srcObject = stream;
     video.play().catch(() => {
       // The browser blocked sound until the page is clicked.
@@ -196,6 +222,7 @@ function stopCall() {
   if (call) call.close();
   call = null;
   $('live-badge').hidden = true;
+  setRecordingUi(null);
 }
 
 function showState(state) {
@@ -210,6 +237,7 @@ function showState(state) {
   };
   const live = state === 'live';
   $('live-badge').hidden = !live;
+  $('record').disabled = !live;
   $('overlay').hidden = live && $('unmute').hidden;
   $('overlay').classList.toggle('transparent', live);
   $('overlay-text').textContent = live ? '' : texts[state] || '';
@@ -242,13 +270,165 @@ $('mute').addEventListener('click', () => {
 });
 
 $('fullscreen').addEventListener('click', () => {
-  const wrap = $('video-wrap');
+  // The whole live section goes full screen, so lens, record and sound stay reachable.
+  const wrap = $('live');
   if (document.fullscreenElement) document.exitFullscreen();
   else if (wrap.requestFullscreen) wrap.requestFullscreen();
   else if (wrap.webkitRequestFullscreen) wrap.webkitRequestFullscreen();
 });
 
 window.addEventListener('pagehide', stopCall);
+
+
+// ---------- Sections ----------
+
+function showSection(name) {
+  const cams = name === 'cameras';
+  $('app-view').hidden = !cams;
+  $('recordings-view').hidden = cams;
+  $('tab-cameras').toggleAttribute('aria-current', cams);
+  $('tab-recordings').toggleAttribute('aria-current', !cams);
+  if (cams) $('tab-cameras').setAttribute('aria-current', 'page');
+  else $('tab-recordings').setAttribute('aria-current', 'page');
+}
+$('tab-cameras').addEventListener('click', () => showSection('cameras'));
+$('tab-recordings').addEventListener('click', () => showSection('recordings'));
+
+// ---------- Google Drive ----------
+
+// Asks Google for permission to save files the app creates. Must start from a click.
+function driveToken() {
+  return new Promise((resolve, reject) => {
+    const clientId = window.ZPARECAM_GOOGLE_CLIENT_ID;
+    if (!clientId) return reject(new Error('Recording isn\'t set up yet: the Google client id is missing (README, "Recording").'));
+    if (!window.google || !google.accounts || !google.accounts.oauth2) {
+      return reject(new Error("Google sign-in didn't load. Reload the page and try again."));
+    }
+    if (!tokenClient) {
+      tokenClient = google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: DRIVE_SCOPE, callback: () => {} });
+    }
+    tokenClient.callback = (resp) => (resp.error ? reject(new Error(resp.error)) : resolve(resp.access_token));
+    tokenClient.error_callback = (err) => reject(new Error(err && (err.message || err.type) || 'Google sign-in was closed.'));
+    tokenClient.requestAccessToken({ prompt: '' });
+  });
+}
+
+// The camera phone uses this short-lived token to upload the recording.
+function saveToken(token) {
+  return db.ref(`users/${uid}/drive`).set({
+    accessToken: token,
+    expiresAt: Date.now() + 55 * 60 * 1000,
+    connected: true,
+    updatedAt: firebase.database.ServerValue.TIMESTAMP,
+  });
+}
+
+$('drive-connect').addEventListener('click', () => {
+  if ($('drive-connect').dataset.connected === 'true') {
+    db.ref(`users/${uid}/drive`).remove();
+    return;
+  }
+  driveToken().then(saveToken).catch((err) => {
+    $('drive-status').textContent = err.message;
+  });
+});
+
+// ---------- Recording ----------
+
+function pad(n) { return String(n).padStart(2, '0'); }
+function elapsed(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function setRecordingUi(since) {
+  recordingSince = since;
+  clearInterval(recTimer);
+  const on = since != null;
+  $('rec-badge').hidden = !on;
+  $('record').classList.toggle('on', on);
+  $('record-label').textContent = on ? 'Stop recording' : 'Record';
+  if (on) {
+    const tick = () => { $('rec-time').textContent = 'REC ' + elapsed(Date.now() - since); };
+    tick();
+    recTimer = setInterval(tick, 1000);
+  }
+}
+
+$('record').addEventListener('click', () => {
+  $('record-error').hidden = true;
+  if (!call) return;
+  if (recordingSince != null) {
+    call.setRecording(false);
+    return;
+  }
+  const current = call;
+  $('record').disabled = true;
+  $('record-label').textContent = 'Starting…';
+  driveToken()
+    .then(saveToken)
+    .then(() => {
+      current.setRecording(true);
+      setTimeout(() => {
+        if (call === current && recordingSince == null) {
+          $('record-label').textContent = 'Record';
+          $('record-error').textContent = "The camera didn't start recording. Try again.";
+          $('record-error').hidden = false;
+        }
+      }, 10000);
+    })
+    .catch((err) => {
+      $('record-label').textContent = 'Record';
+      $('record-error').textContent = err.message;
+      $('record-error').hidden = false;
+    })
+    .finally(() => { $('record').disabled = !(call && call.pc && call.pc.connectionState === 'connected'); });
+});
+
+// ---------- Recordings list ----------
+
+function renderRecordings(items) {
+  const body = $('recordings-body');
+  body.innerHTML = '';
+  $('no-recordings').hidden = items.length > 0;
+  const statusText = {
+    saved: ['Saved to Drive', 's-saved'],
+    waiting: ['Waiting for Drive access (press Record or Connect again)', 's-waiting'],
+    failed: ['Upload failed, will retry', 's-failed'],
+    uploading: ['Uploading from the camera…', 's-uploading'],
+  };
+  for (const r of items) {
+    const tr = document.createElement('tr');
+    const cells = [
+      r.cameraName || 'Camera',
+      r.startedAt ? new Date(r.startedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '',
+      elapsed(r.durationMs || 0),
+      r.sizeBytes ? `${(r.sizeBytes / 1048576).toFixed(1)} MB` : '',
+    ];
+    for (const text of cells) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.append(td);
+    }
+    const [label, cls] = statusText[r.status] || statusText.uploading;
+    const st = document.createElement('td');
+    st.textContent = label;
+    st.className = cls;
+    tr.append(st);
+    const open = document.createElement('td');
+    if (r.status === 'saved' && r.link) {
+      const a = document.createElement('a');
+      a.href = r.link;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = 'Open in Drive';
+      open.append(a);
+    }
+    tr.append(open);
+    body.append(tr);
+  }
+}
 
 // ---------- One live view ----------
 
@@ -261,10 +441,11 @@ function iceServers() {
 }
 
 class ViewerCall {
-  constructor(cameraId, lens, onState, onStream) {
+  constructor(cameraId, lens, onState, onRecording, onStream) {
     this.ref = db.ref(`users/${uid}/calls/${cameraId}`);
     this.lens = lens;
     this.onState = onState;
+    this.onRecording = onRecording;
     this.onStream = onStream;
     this.sessionId = crypto.randomUUID();
     this.written = false;
@@ -327,6 +508,10 @@ class ViewerCall {
 
       this.answerHandler = this.ref.child('answer').on('value', (snap) => this.onAnswer(snap.val()));
       this.iceHandler = this.ref.child('cameraIce').on('child_added', (snap) => this.onCameraIce(snap.val()));
+      this.recHandler = this.ref.child('recordingState').on('value', (snap) => {
+        const r = snap.val();
+        this.onRecording(r && r.state === 'recording' ? r.startedAt || Date.now() : null);
+      });
       this.sessionHandler = this.ref.child('sessionId').on('value', (snap) => {
         const current = snap.val();
         if (current && current !== this.sessionId) this.fail('takenOver', false);
@@ -367,6 +552,10 @@ class ViewerCall {
     else this.pendingRemote.push(ice);
   }
 
+  setRecording(on) {
+    if (!this.closed) this.ref.child('record').set(on);
+  }
+
   setLens(lens) {
     this.lens = lens;
     if (!this.closed) this.ref.child('lens').set(lens);
@@ -389,6 +578,7 @@ class ViewerCall {
     this.ref.child('answer').off('value', this.answerHandler);
     this.ref.child('cameraIce').off('child_added', this.iceHandler);
     this.ref.child('sessionId').off('value', this.sessionHandler);
+    this.ref.child('recordingState').off('value', this.recHandler);
     this.ref.onDisconnect().cancel();
     if (removeRequest) {
       // Only remove the request if it is still ours.

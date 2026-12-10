@@ -1,6 +1,7 @@
 package app.sparecam.live
 
 import android.content.Context
+import android.media.AudioAttributes
 import app.sparecam.BuildConfig
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.webrtc.DefaultVideoDecoderFactory
@@ -14,6 +15,12 @@ import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+/** Receives the camera's microphone audio while a recording is running. */
+object AudioTap {
+    @Volatile
+    var listener: ((JavaAudioDeviceModule.AudioSamples) -> Unit)? = null
+}
 
 /** Shared WebRTC setup used by both the camera and the viewer. */
 object WebRtc {
@@ -33,6 +40,16 @@ object WebRtc {
                 val audio = JavaAudioDeviceModule.builder(app)
                     .setUseHardwareAcousticEchoCanceler(true)
                     .setUseHardwareNoiseSuppressor(true)
+                    // Lets the camera's recorder hear the same mic audio that is streamed.
+                    .setSamplesReadyCallback { samples -> AudioTap.listener?.invoke(samples) }
+                    // Play the camera's sound as media, not as a phone call, so it uses
+                    // the media volume and goes to Bluetooth headphones.
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
                     .createAudioDeviceModule()
                 PeerConnectionFactory.builder()
                     .setAudioDeviceModule(audio)

@@ -72,6 +72,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
+    // Google sign-in for Drive access on the viewer.
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
+
     // WebRTC: live video and audio between the phones (and the Mac).
     implementation("io.getstream:stream-webrtc-android:1.1.1")
 

@@ -1,7 +1,6 @@
 package app.sparecam.live
 
 import android.content.Context
-import android.media.AudioManager
 import android.util.Log
 import app.sparecam.live.Signaling.toMap
 import com.google.firebase.database.ChildEventListener
@@ -52,6 +51,11 @@ class ViewerCall(
     private val _video = MutableStateFlow<VideoTrack?>(null)
     val video: StateFlow<VideoTrack?> = _video
 
+    /** When the camera started recording (its clock, in ms), or null when not recording. */
+    private val _recordingSince = MutableStateFlow<Long?>(null)
+    val recordingSince: StateFlow<Long?> = _recordingSince
+    private var recordingListener: ValueEventListener? = null
+
     private var pc: PeerConnection? = null
     private var audioTrack: AudioTrack? = null
     private var muted = false
@@ -68,20 +72,12 @@ class ViewerCall(
     private var answerTimeout: Job? = null
     private var disconnectTimer: Job? = null
 
-    private val audioManager = context.getSystemService(AudioManager::class.java)
-    private val previousMode = audioManager.mode
-
     @Volatile
     private var closed = false
 
     fun start() {
         scope.launch {
             try {
-                // Play the camera's sound through the loudspeaker, like a video call on speaker.
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = true
-
                 val connection = WebRtc.factory(context).createPeerConnection(WebRtc.rtcConfig(), observer)
                     ?: error("Couldn't create the connection")
                 pc = connection
@@ -110,6 +106,7 @@ class ViewerCall(
                 listenForAnswer(connection)
                 listenForCameraRoutes(connection)
                 listenForTakeover()
+                listenForRecording()
 
                 answerTimeout = scope.launch {
                     delay(25_000)
@@ -124,6 +121,25 @@ class ViewerCall(
 
     fun setLens(lens: String) {
         if (!closed) callRef.child("lens").setValue(lens)
+    }
+
+    /** Asks the camera to start or stop recording. */
+    fun setRecording(on: Boolean) {
+        if (!closed) callRef.child("record").setValue(on)
+    }
+
+    private fun listenForRecording() {
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                _recordingSince.value = if (snapshot.child("state").value == "recording") {
+                    (snapshot.child("startedAt").value as? Number)?.toLong() ?: System.currentTimeMillis()
+                } else null
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        callRef.child("recordingState").addValueEventListener(listener)
+        recordingListener = listener
     }
 
     fun setMuted(value: Boolean) {
@@ -265,6 +281,8 @@ class ViewerCall(
         answerListener?.let { callRef.child("answer").removeEventListener(it) }
         sessionListener?.let { callRef.child("sessionId").removeEventListener(it) }
         cameraIceListener?.let { callRef.child("cameraIce").removeEventListener(it) }
+        recordingListener?.let { callRef.child("recordingState").removeEventListener(it) }
+        _recordingSince.value = null
         callRef.onDisconnect().cancel()
         if (removeRequest) {
             // Only remove the request if it is still ours.
@@ -276,9 +294,6 @@ class ViewerCall(
         audioTrack = null
         runCatching { pc?.dispose() }
         pc = null
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = false
-        audioManager.mode = previousMode
         scope.cancel()
     }
 

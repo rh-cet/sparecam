@@ -19,7 +19,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +35,10 @@ import androidx.compose.ui.unit.sp
 import app.sparecam.BuildConfig
 import app.sparecam.data.Account
 import app.sparecam.data.Session
+import app.sparecam.drive.DriveAccess
+import app.sparecam.drive.rememberDriveAuthorizer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import app.sparecam.ui.BlueTopBar
 import app.sparecam.ui.SectionLabel
 import app.sparecam.ui.theme.SpareColors
@@ -39,6 +48,11 @@ import kotlinx.coroutines.launch
 fun MeScreen(onRoleCleared: () -> Unit, onLoggedOut: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val authorizer = rememberDriveAuthorizer()
+    var driveError by remember { mutableStateOf<String?>(null) }
+    val uid = Account.uid
+    val driveFlow = remember(uid) { if (uid == null) emptyFlow<Boolean>() else DriveAccess.connected(uid) }
+    val driveConnected by driveFlow.collectAsState(initial = false)
 
     Column(Modifier.fillMaxSize().background(Color.White)) {
         BlueTopBar("Me")
@@ -74,14 +88,41 @@ fun MeScreen(onRoleCleared: () -> Unit, onLoggedOut: () -> Unit) {
                 SectionLabel("Google Drive")
                 Card {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Not connected", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SpareColors.Text)
                         Text(
-                            "Recordings will be saved to a Security Camera folder in your Drive. Connecting arrives with recording in a later update.",
+                            if (driveConnected) "Connected" else "Not connected",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (driveConnected) SpareColors.GreenText else SpareColors.Text,
+                        )
+                        Text(
+                            "Recordings are saved to Drive › ZpareCam, with a folder for each camera. The app can only see the files it creates.",
                             fontSize = 13.sp,
                             color = SpareColors.TextMuted,
                         )
-                        OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) {
-                            Text("Connect Google Drive")
+                        driveError?.let { Text(it, fontSize = 13.sp, color = SpareColors.Red) }
+                        if (driveConnected) {
+                            OutlinedButton(
+                                onClick = {
+                                    val id = Account.uid ?: return@OutlinedButton
+                                    scope.launch { runCatching { DriveAccess.disconnect(id) } }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                            ) { Text("Disconnect", color = SpareColors.Text) }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    driveError = null
+                                    authorizer.request { token ->
+                                        val id = Account.uid
+                                        if (token == null || id == null) {
+                                            driveError = "Google Drive wasn't connected. Try again."
+                                        } else {
+                                            scope.launch { runCatching { DriveAccess.saveToken(id, token) } }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                            ) { Text("Connect Google Drive", color = SpareColors.Blue, fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 }

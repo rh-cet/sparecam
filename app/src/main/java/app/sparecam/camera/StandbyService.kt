@@ -42,6 +42,8 @@ class StandbyService : Service() {
     private var nameListener: ValueEventListener? = null
     private var sessionListener: ValueEventListener? = null
     private var lensListener: ValueEventListener? = null
+    private var recordListener: ValueEventListener? = null
+    private var recording: RecordingController? = null
     private var streamer: CameraStreamer? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -107,6 +109,11 @@ class StandbyService : Service() {
                             "lastSeen" to ServerValue.TIMESTAMP,
                         )
                     )
+                    // Keep the lens list current, so viewers offer Wide when this phone has it.
+                    val lenses = LensCheck.run(this@StandbyService).toLenses()
+                    me.child("lenses").setValue(
+                        mapOf("front" to lenses.front, "back" to lenses.back, "wide" to lenses.wide)
+                    )
                     // If a viewer removed this camera from its list, put the name back.
                     me.child("name").get().addOnSuccessListener { snap ->
                         if (!snap.exists()) me.child("name").setValue(Prefs(this@StandbyService).cameraName)
@@ -137,6 +144,7 @@ class StandbyService : Service() {
         me.child("name").addValueEventListener(names)
         nameListener = names
 
+        recording = RecordingController(this, uid, deviceId).also { it.uploadPending() }
         listenForViewers(uid, deviceId)
     }
 
@@ -177,6 +185,23 @@ class StandbyService : Service() {
         }
         call.child("lens").addValueEventListener(lenses)
         lensListener = lenses
+
+        // A viewer pressed Record or Stop.
+        val records = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val wanted = snapshot.value == true
+                val controller = recording ?: return
+                if (wanted && !controller.isRecording) {
+                    streamer?.localVideo?.let { controller.start(it) }
+                } else if (!wanted && controller.isRecording) {
+                    controller.stop()
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        call.child("record").addValueEventListener(records)
+        recordListener = records
     }
 
     private fun startStreaming(
@@ -186,7 +211,10 @@ class StandbyService : Service() {
         offer: org.webrtc.SessionDescription,
         lens: String,
     ) {
-        val s = CameraStreamer(this, uid, deviceId, sessionId) { ended ->
+        val s = CameraStreamer(
+            this, uid, deviceId, sessionId,
+            onStopping = { recording?.stop() },
+        ) { ended ->
             if (streamer === ended) {
                 streamer = null
                 onStreamingChanged(false)
@@ -235,6 +263,10 @@ class StandbyService : Service() {
         sessionListener = null
         lensListener?.let { callRef?.child("lens")?.removeEventListener(it) }
         lensListener = null
+        recordListener?.let { callRef?.child("record")?.removeEventListener(it) }
+        recordListener = null
+        recording?.release()
+        recording = null
         deviceRef?.let { me ->
             me.child("status").onDisconnect().cancel()
             me.child("lastSeen").onDisconnect().cancel()

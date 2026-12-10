@@ -1,7 +1,6 @@
 package app.sparecam.camera
 
 import android.content.Context
-import android.hardware.camera2.CameraManager
 import android.util.Log
 import app.sparecam.live.Signaling
 import app.sparecam.live.Signaling.toMap
@@ -22,14 +21,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
-import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
+import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
@@ -45,11 +45,14 @@ class CameraStreamer(
     uid: String,
     cameraId: String,
     val sessionId: String,
+    /** Called just before the camera is released, so a recording can be finished first. */
+    private val onStopping: (CameraStreamer) -> Unit = {},
     private val onEnded: (CameraStreamer) -> Unit,
 ) {
     private val callRef = Signaling.call(uid, cameraId)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val enumerator = Camera2Enumerator(context)
+    private val cameras = LensCheck.cameras(context)
+    private val enumerator = ExtendedCameraEnumerator(context, cameras)
 
     private var pc: PeerConnection? = null
     private var capturer: CameraVideoCapturer? = null
@@ -65,6 +68,9 @@ class CameraStreamer(
     @Volatile
     private var stopped = false
 
+    /** The camera's own video, for the recorder. Null until streaming has started. */
+    val localVideo: VideoTrack? get() = if (stopped) null else videoTrack
+
     fun start(offer: SessionDescription, lens: String) {
         scope.launch {
             try {
@@ -79,7 +85,8 @@ class CameraStreamer(
                 val cap = enumerator.createCapturer(device, null)
                 capturer = cap
                 cap.initialize(helper, context, vSource.capturerObserver)
-                cap.startCapture(1280, 720, 30)
+                // Full HD at 30 fps; the stream sends as much of it as the network allows.
+                cap.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, 30)
                 val vTrack = factory.createVideoTrack("sparecam-video", vSource)
                 videoTrack = vTrack
 
@@ -94,10 +101,11 @@ class CameraStreamer(
 
                 connection.setRemoteAwait(offer)
                 // The viewer's offer has receive-only slots; these fill them.
-                connection.addTrack(vTrack, listOf("sparecam"))
+                val videoSender = connection.addTrack(vTrack, listOf("sparecam"))
                 connection.addTrack(aTrack, listOf("sparecam"))
                 val answer = connection.createAnswerAwait()
                 connection.setLocalAwait(answer)
+                preferQuality(videoSender)
 
                 // Only answer if this viewer is still the current one.
                 val current = callRef.child("sessionId").get().await().value as? String
@@ -118,8 +126,19 @@ class CameraStreamer(
         if (stopped || lens == currentLens) return
         val cap = capturer ?: return
         val device = deviceFor(lens) ?: return
+        val previousLens = currentLens
         currentLens = lens
-        cap.switchCamera(null, device)
+        cap.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFrontCamera: Boolean) {}
+
+            override fun onCameraSwitchError(error: String?) {
+                // Some phones list a hidden lens but won't open it; go back to the last one.
+                Log.w(TAG, "Couldn't switch to $lens: $error")
+                val fallback = previousLens?.let { deviceFor(it) } ?: deviceFor(Signaling.Lens.BACK)
+                currentLens = previousLens
+                if (fallback != null && !stopped) cap.switchCamera(null, fallback)
+            }
+        }, device)
     }
 
     private fun listenForViewerRoutes(connection: PeerConnection) {
@@ -136,19 +155,11 @@ class CameraStreamer(
         viewerIceListener = listener
     }
 
-    /** Front, main back camera, or the back camera with the widest view. */
-    private fun deviceFor(lens: String): String? {
-        val names = enumerator.deviceNames.toList()
-        val manager = context.getSystemService(CameraManager::class.java)
-        fun view(id: String) = try { LensCheck.horizontalView(manager.getCameraCharacteristics(id)) } catch (e: Exception) { 0.0 }
-        val fronts = names.filter { enumerator.isFrontFacing(it) }
-        val backs = names.filter { enumerator.isBackFacing(it) }
-        return when (lens) {
-            Signaling.Lens.FRONT -> fronts.firstOrNull() ?: backs.firstOrNull()
-            Signaling.Lens.WIDE -> backs.filter { view(it) > LensCheck.WIDE_DEGREES }.maxByOrNull { view(it) }
-                ?: backs.firstOrNull()
-            else -> backs.firstOrNull { view(it) <= LensCheck.WIDE_DEGREES } ?: backs.firstOrNull() ?: fronts.firstOrNull()
-        }
+    /** Front, main back camera, or the back camera with the widest view (hidden ones included). */
+    private fun deviceFor(lens: String): String? = when (lens) {
+        Signaling.Lens.FRONT -> (LensCheck.frontCamera(cameras) ?: LensCheck.mainBackCamera(cameras))?.id
+        Signaling.Lens.WIDE -> (LensCheck.wideCamera(cameras) ?: LensCheck.mainBackCamera(cameras))?.id
+        else -> (LensCheck.mainBackCamera(cameras) ?: LensCheck.frontCamera(cameras))?.id
     }
 
     private val observer = object : PeerConnection.Observer {
@@ -190,6 +201,7 @@ class CameraStreamer(
     /** Releases the camera, mic and connection. Safe to call more than once. */
     fun stop() {
         if (stopped) return
+        runCatching { onStopping(this) }
         stopped = true
         disconnectTimer?.cancel()
         viewerIceListener?.let { callRef.child("viewerIce").removeEventListener(it) }
@@ -209,7 +221,30 @@ class CameraStreamer(
         onEnded(this)
     }
 
+    /**
+     * WebRTC's defaults favour smoothness on weak networks by lowering the
+     * resolution, which made the picture blurry. Keep full resolution, allow a
+     * much higher bitrate, and drop frames instead when the network is busy.
+     */
+    private fun preferQuality(sender: RtpSender?) {
+        if (sender == null) return
+        runCatching {
+            val params = sender.parameters
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            params.encodings.forEach { encoding ->
+                encoding.maxBitrateBps = MAX_BITRATE
+                encoding.minBitrateBps = MIN_BITRATE
+                encoding.maxFramerate = 30
+            }
+            sender.setParameters(params)
+        }.onFailure { Log.w(TAG, "Couldn't raise the video quality", it) }
+    }
+
     private companion object {
         const val TAG = "CameraStreamer"
+        const val CAPTURE_WIDTH = 1920
+        const val CAPTURE_HEIGHT = 1080
+        const val MAX_BITRATE = 4_000_000
+        const val MIN_BITRATE = 600_000
     }
 }

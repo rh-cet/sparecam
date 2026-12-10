@@ -57,7 +57,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 @Composable
-fun ViewerHomeScreen(onOpenLive: (String) -> Unit, onOpenRecordings: () -> Unit) {
+fun ViewerHomeScreen(onOpenLive: (String) -> Unit, onOpenRecordings: (cameraId: String) -> Unit) {
     val uid = Account.uid
     val flow = remember(uid) {
         if (uid == null) emptyFlow<List<CameraDevice>>() else Devices.cameras(uid).catch { emit(emptyList()) }
@@ -78,7 +78,7 @@ fun ViewerHomeScreen(onOpenLive: (String) -> Unit, onOpenRecordings: () -> Unit)
                     CameraRow(
                         camera = camera,
                         onLive = { onOpenLive(camera.id) },
-                        onRecordings = onOpenRecordings,
+                        onRecordings = { onOpenRecordings(camera.id) },
                     )
                 }
                 item {

@@ -113,7 +113,15 @@ private fun AppNavigation() {
         }
         composable(Routes.LIVE) { entry ->
             val id = entry.arguments?.getString("id") ?: ""
-            LiveViewScreen(cameraId = id, onBack = { nav.popBackStack() })
+            LiveViewScreen(
+                cameraId = id,
+                onBack = { nav.popBackStack() },
+                onSwitchCamera = { other ->
+                    nav.navigate(Routes.live(other)) {
+                        popUpTo(Routes.LIVE) { inclusive = true }
+                    }
+                },
+            )
         }
     }
 }

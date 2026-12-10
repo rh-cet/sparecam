@@ -6,9 +6,8 @@ What works now:
 
 - Login, choosing Camera or Viewer, the camera's setup checklist, standby and Camera check.
 - The viewer's home screen listing your cameras with their status.
-- **Live view with sound** on the Android viewer and on the Mac (web viewer): the camera wakes when you open it, you can switch Front, Back and Wide, mute and go full screen, and it goes back to standby when you leave.
-
-Recording to Google Drive comes next.
+- **Live view with sound** on the Android viewer and on the Mac (web viewer): the camera wakes when you open it, you can switch Front, Back and Wide, mute and go full screen, and it goes back to standby when you leave. Full HD, keeping full resolution when the network is busy.
+- **Recording**: press Record in a live view. The camera phone records at full quality (up to 30 minutes) and uploads to Google Drive › ZpareCam › <camera name>. The Recordings tab and the Mac's Recordings page list them and open them in Drive.
 
 ## One-time setup (about 20 minutes)
 
@@ -92,6 +91,30 @@ Most home Wi-Fi connects directly. Some mobile networks block direct connections
    - `TURN_CREDENTIAL`
 3. Run **Actions › Build APK** again and install the new APK on both phones. The Mac page updates by itself.
 
+## Recording (one-time, about 15 minutes)
+
+Google Drive is connected on the viewer. When you press Record, the viewer gives the camera phone a one-hour permission to upload into your Drive. The app can only see the files it creates.
+
+All of this is in [console.cloud.google.com](https://console.cloud.google.com), logged in with the Gmail that owns the Firebase project. First pick the project at the top of the page: it has the same name as your Firebase project.
+
+1. **Turn on the Drive API:** search for **Google Drive API** in the top search bar, open it and click **Enable**.
+2. **Consent screen:** open **Google Auth Platform** (or APIs & Services › OAuth consent screen) and click **Get started**.
+   - App name `ZpareCam`, your email as the support and contact email, audience **External**. Click **Create**.
+3. **Scope:** **Data access › Add or remove scopes**, search for `drive.file`, tick `.../auth/drive.file`, click **Update**, then **Save**.
+4. **Publish:** **Audience › Publish app › Confirm**. Without this, Google signs the app out of Drive every 7 days. The `drive.file` scope doesn't need Google's review.
+5. **Android client:** **Clients › Create client › Android**.
+   - Package name: `app.sparecam`
+   - SHA-1 certificate fingerprint: `9D:45:CF:79:D7:03:E3:8F:42:03:25:65:37:18:D1:1E:DB:1D:84:7A`
+   - Click **Create**. (This fingerprint belongs to `app/debug.keystore` in this repo.)
+6. **Web client (for the Mac page):** **Clients › Create client › Web application**.
+   - Authorized JavaScript origins: `https://<your-project-id>.web.app` and `https://<your-project-id>.firebaseapp.com`
+   - Click **Create** and copy the **Client ID** (it ends in `.apps.googleusercontent.com`).
+7. **GitHub secret:** add `GOOGLE_WEB_CLIENT_ID` with that Client ID.
+8. Run **Actions › Build APK**, then install the new APK on **both** phones (the camera phone does the recording).
+9. On your main phone: **Me › Connect Google Drive** and pick your Google account.
+
+If Google shows "Google hasn't verified this app", click **Advanced › Go to ZpareCam** once.
+
 ## Testing
 
 On the camera phone:
@@ -111,9 +134,17 @@ On your main phone:
 Live view:
 
 - [ ] On your main phone, tap the camera icon next to the camera. Within a few seconds you see and hear it, and the camera phone's notification changes to "ZpareCam · Live".
-- [ ] Switch Front, Back and (if shown) Wide.
+- [ ] Live view opens full screen. Tap the picture to show or hide the controls, and switch Front, Back and (if shown) Wide from **Lens**.
+- [ ] Connect Bluetooth headphones: the sound goes to them, and the volume keys change it.
+- [ ] On the camera phone, **⋮ › Camera check** lists every camera it found, including hidden ones. If Wide is missing on a phone that has one, send that list.
 - [ ] Press Back. The camera phone goes back to "Standby".
 - [ ] Repeat on the Mac page, then with your main phone on mobile data.
+
+Recording:
+
+- [ ] In a live view, press **Record**. A REC timer appears; press **Stop** after a minute.
+- [ ] Within a minute or two the recording shows **Saved to Drive** in the Recordings tab and opens in Drive.
+- [ ] Try the same from the Mac page.
 
 Leave the camera in standby overnight and check it still shows **Standby** in the morning. If it doesn't, the phone's brand is stopping background apps: open the setup checklist from the camera's ⋮ menu and follow **Extra steps for <brand> phones**.
 
@@ -124,6 +155,7 @@ Leave the camera in standby overnight and check it still shows **Standby** in th
 | `app/src/main/java/app/sparecam/data` | Login, this phone's settings, the device list in Firebase |
 | `app/src/main/java/app/sparecam/camera` | Standby service, streaming, restart reminder, lens check |
 | `app/src/main/java/app/sparecam/live` | WebRTC setup and the viewer's side of a live view |
+| `app/src/main/java/app/sparecam/drive` | Google Drive access, upload and the recordings list |
 | `web/` | The Mac viewer (published to Firebase Hosting) |
 | `app/src/main/java/app/sparecam/ui` | Screens: login, role, camera screens, viewer screens |
 | `.github/workflows/build-apk.yml` | Builds the APK, publishes it as a release, and publishes the Mac viewer |

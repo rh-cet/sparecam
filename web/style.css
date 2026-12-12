@@ -49,7 +49,12 @@ button { font: inherit; cursor: pointer; }
 .camera[aria-current="true"] { border: 2px solid var(--blue); background: var(--blue-soft); padding: 13px 15px; }
 .camera:disabled { cursor: default; background: var(--surface); }
 .camera .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.camera .name { font-weight: 600; font-size: 16px; }
+.camera .name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; font-size: 16px; }
+.camera .name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.health { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--muted); font-size: 12px; font-weight: 500; }
+.h-item { display: inline-flex; align-items: center; gap: 2px; }
+.h-low { color: var(--red); }
+.h-on { color: var(--green-dot); }
 .camera .model { font-size: 13px; color: var(--muted); }
 .status { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
 .status .dot, .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }

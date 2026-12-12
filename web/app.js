@@ -141,7 +141,11 @@ function renderCameras() {
     info.className = 'info';
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = cam.name || 'Camera';
+    const nameText = document.createElement('span');
+    nameText.className = 'name-text';
+    nameText.textContent = cam.name || 'Camera';
+    name.append(nameText);
+    if (s.cls !== 'offline' && cam.health) name.append(healthIcons(cam.health));
     const model = document.createElement('span');
     model.className = 'model';
     model.textContent = cam.model || '';
@@ -156,6 +160,41 @@ function renderCameras() {
     li.append(btn);
     list.append(li);
   }
+}
+
+
+// Battery, network and camera/mic use, next to each camera's name.
+const ICONS = {
+  battery: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/></svg>',
+  wifi: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/></svg>',
+  mobile: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20v-3M9 20v-7M14 20V9M19 20V4"/></svg>',
+  none: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 2l20 20M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/></svg>',
+  camera: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>',
+  mic: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>',
+};
+
+function healthIcons(h) {
+  const box = document.createElement('span');
+  box.className = 'health';
+  const add = (svg, label, cls, text) => {
+    const el = document.createElement('span');
+    el.className = `h-item ${cls || ''}`;
+    el.title = label;
+    el.setAttribute('aria-label', label);
+    el.innerHTML = svg;
+    if (text) el.append(document.createTextNode(text));
+    box.append(el);
+  };
+  if (typeof h.battery === 'number') {
+    const low = h.battery <= 15 && !h.charging;
+    add(ICONS.battery, `Battery ${h.battery}%${h.charging ? ', charging' : ''}`, low ? 'h-low' : '', `${h.battery}%${h.charging ? '+' : ''}`);
+  }
+  if (h.network === 'wifi') add(ICONS.wifi, 'On Wi-Fi');
+  else if (h.network === 'mobile') add(ICONS.mobile, 'On mobile data');
+  else add(ICONS.none, 'No network', 'h-low');
+  if (h.camera) add(ICONS.camera, 'Camera in use', 'h-on');
+  if (h.mic) add(ICONS.mic, 'Microphone in use', 'h-on');
+  return box;
 }
 
 // ---------- Live view ----------

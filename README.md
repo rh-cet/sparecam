@@ -127,6 +127,7 @@ On the camera phone:
 On your main phone:
 
 - [ ] Log in, choose **Viewer**. The camera appears on the home screen with its phone model and **Standby**.
+- [ ] Next to the camera's name: battery %, Wi-Fi or mobile data, and green camera and mic icons while it is being watched.
 - [ ] Turn on airplane mode on the camera phone. Within a few minutes the viewer shows **Offline**.
 - [ ] Turn airplane mode off. It goes back to **Standby**.
 - [ ] Restart the camera phone. A notification asks you to start standby again; tapping it and opening the app restarts it.

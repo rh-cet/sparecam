@@ -1,6 +1,14 @@
 package app.sparecam.camera
 
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -46,6 +54,15 @@ class StandbyService : Service() {
     private var recording: RecordingController? = null
     private var streamer: CameraStreamer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+
+    // Battery, network and camera/mic use, shown next to the camera's name on viewers.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var batteryReceiver: BroadcastReceiver? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var batteryPercent: Int? = null
+    private var charging = false
+    private var network = "none"
+    private var lastHealth: Map<String, Any?>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,6 +118,9 @@ class StandbyService : Service() {
                     // Firebase runs these on its servers if this phone disappears.
                     me.child("status").onDisconnect().setValue(Status.OFFLINE)
                     me.child("lastSeen").onDisconnect().setValue(ServerValue.TIMESTAMP)
+                    // Send the battery and network again after reconnecting.
+                    lastHealth = null
+                    pushHealth()
                     me.updateChildren(
                         mapOf(
                             "role" to "camera",
@@ -145,6 +165,7 @@ class StandbyService : Service() {
         nameListener = names
 
         recording = RecordingController(this, uid, deviceId).also { it.uploadPending() }
+        startHealthReports()
         listenForViewers(uid, deviceId)
     }
 
@@ -243,6 +264,7 @@ class StandbyService : Service() {
             wakeLock = null
         }
         _live.value = live
+        pushHealth()
         refreshNotification()
     }
 
@@ -252,7 +274,73 @@ class StandbyService : Service() {
         getSystemService(NotificationManager::class.java).notify(Notifications.ID_STANDBY, n)
     }
 
+    private fun startHealthReports() {
+        if (batteryReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                if (level >= 0 && scale > 0) batteryPercent = level * 100 / scale
+                charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+                pushHealth()
+            }
+        }
+        // Battery updates are a system broadcast; Android delivers them even to a "not exported" receiver.
+        ContextCompat.registerReceiver(this, receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        batteryReceiver = receiver
+
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(net: Network, caps: NetworkCapabilities) {
+                val type = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                    else -> "none"
+                }
+                mainHandler.post {
+                    network = type
+                    pushHealth()
+                }
+            }
+
+            override fun onLost(net: Network) {
+                mainHandler.post {
+                    network = "none"
+                    pushHealth()
+                }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(callback) }
+        networkCallback = callback
+    }
+
+    /** Writes the camera's health only when something changed, to keep traffic tiny. */
+    private fun pushHealth() {
+        val me = deviceRef ?: return
+        val inUse = streamer != null
+        val health = mapOf<String, Any?>(
+            "battery" to batteryPercent,
+            "charging" to charging,
+            "network" to network,
+            "camera" to inUse,
+            "mic" to inUse,
+        )
+        if (health == lastHealth) return
+        lastHealth = health
+        me.child("health").setValue(health)
+    }
+
     override fun onDestroy() {
+        batteryReceiver?.let { runCatching { unregisterReceiver(it) } }
+        batteryReceiver = null
+        networkCallback?.let { cb ->
+            runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        deviceRef?.child("health")?.child("camera")?.setValue(false)
+        deviceRef?.child("health")?.child("mic")?.setValue(false)
         streamer?.stop()
         streamer = null
         connectedListener?.let { connectedRef?.removeEventListener(it) }

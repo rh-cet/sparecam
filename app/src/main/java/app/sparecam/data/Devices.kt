@@ -14,6 +14,18 @@ import kotlinx.coroutines.tasks.await
 
 data class Lenses(val front: Boolean, val back: Boolean, val wide: Boolean)
 
+/** What the camera phone reports about itself while it is online. */
+data class CameraHealth(
+    /** 0 to 100, or null if not reported yet. */
+    val battery: Int?,
+    val charging: Boolean,
+    /** "wifi", "mobile" or "none". */
+    val network: String?,
+    /** True while the camera and mic are streaming to a viewer. */
+    val cameraInUse: Boolean,
+    val micInUse: Boolean,
+)
+
 data class CameraDevice(
     val id: String,
     val name: String,
@@ -21,6 +33,7 @@ data class CameraDevice(
     val status: String,
     val lastSeen: Long,
     val lenses: Lenses?,
+    val health: CameraHealth?,
 )
 
 object Status {
@@ -106,6 +119,15 @@ object Devices {
             status = child("status").value as? String ?: Status.OFFLINE,
             lastSeen = (child("lastSeen").value as? Number)?.toLong() ?: 0L,
             lenses = lenses,
+            health = child("health").takeIf { it.exists() }?.let { h ->
+                CameraHealth(
+                    battery = (h.child("battery").value as? Number)?.toInt(),
+                    charging = h.child("charging").value == true,
+                    network = h.child("network").value as? String,
+                    cameraInUse = h.child("camera").value == true,
+                    micInUse = h.child("mic").value == true,
+                )
+            },
         )
     }
 }
